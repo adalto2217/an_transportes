@@ -71,7 +71,7 @@ button{font:inherit;font-weight:750;border:0;border-radius:11px;padding:13px 16p
 <h2>Registros neste dispositivo <span id="pendingCount" class="small"></span></h2>
 <div id="savedList"><p class="small">Nenhum registro salvo ainda.</p></div>
 <div class="actions" style="margin-top:14px">
-<button type="button" class="secondary" id="exportBtn">Exportar backup JSON</button>
+<button type="button" class="secondary" id="exportBtn">Baixar cópia dos registros</button>
 <button type="button" class="secondary" id="syncBtn">Enviar pendentes agora</button>
 </div>
 <p class="hint">Mantenha o backup como cópia de segurança. O envio automático só fica ativo depois de configurar o endereço do serviço no código e publicar o Apps Script conforme o LEIA-ME.</p>
@@ -395,12 +395,17 @@ async function exportBackup() {
   }
   const payload = { exportedAt: new Date().toISOString(), company: 'A&N TRANSPORTES', reports: exportReports };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'an-transportes-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+ const url = URL.createObjectURL(blob);
+const a = document.createElement('a');
+
+a.href = url;
+a.download = 'an-transportes-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+
+document.body.appendChild(a);
+a.click();
+document.body.removeChild(a);
+
+setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 $('exportBtn').addEventListener('click', () => exportBackup().catch(err => alert('Não foi possível gerar o backup: ' + err.message)));
 
