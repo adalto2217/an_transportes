@@ -62,7 +62,7 @@ self.addEventListener('fetch', event => {
       }
       return response;
     } catch (_) {
-      return Response.error();
+      return Response.error(); 
     }
   })());
 });
