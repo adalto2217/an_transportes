@@ -51,9 +51,17 @@ button{font:inherit;font-weight:750;border:0;border-radius:11px;padding:13px 16p
 </section>
 <section class="panel">
 <h2><span class="step">3</span> Foto e descrição</h2>
-<div class="photo"><label for="photos">Adicionar foto(s) ou comprovante(s)</label><input id="photos" type="file" accept="image/*" capture="environment" multiple><div class="hint">As fotos são compactadas e ficam salvas neste aparelho junto com o relatório. Você pode remover cada foto antes de salvar.</div><div id="photoCount" class="hint">0/5 foto(s) selecionada(s)</div><div id="preview" class="preview"></div></div>
-<div style="margin-top:14px"><label for="description">Descrição / observações *</label><textarea id="description" required placeholder="Descreva a manutenção, abastecimento, nota de viagem ou ocorrência. Inclua valores, local, fornecedor ou número da nota quando necessário."></textarea></div>
-</section>
+<div class="photo">
+  <label for="photos">Adicionar fotos, comprovantes ou PDFs</label>
+  <input id="photos" type="file" accept="image/*,application/pdf" multiple>
+  <div class="hint">Você pode adicionar até 5 fotos e 5 PDFs. As fotos serão compactadas e os PDFs serão mantidos no formato original. Os arquivos ficam salvos neste aparelho junto com o relatório.</div>
+  <div id="photoCount" class="hint">0/10 anexo(s) selecionado(s)</div>
+  <div id="preview" class="preview"></div>
+</div>
+<div style="margin-top:14px">
+  <label for="description">Descrição / observações *</label>
+  <textarea id="description" required placeholder="Descreva a manutenção, abastecimento, nota de viagem ou ocorrência. Inclua valores, local, fornecedor ou número da nota quando necessário."></textarea>
+</div>
 <div class="panel">
 <button class="primary" type="submit">Salvar relatório neste dispositivo</button>
 <p class="hint">Os registros ficam salvos neste aparelho. Depois de configurar o serviço da empresa, os registros pendentes serão enviados individualmente quando houver internet.</p>
@@ -63,18 +71,21 @@ button{font:inherit;font-weight:750;border:0;border-radius:11px;padding:13px 16p
 <h2>Registros neste dispositivo <span id="pendingCount" class="small"></span></h2>
 <div id="savedList"><p class="small">Nenhum registro salvo ainda.</p></div>
 <div class="actions" style="margin-top:14px">
-<button type="button" class="secondary" id="exportBtn">Exportar backup JSON</button>
+<button type="button" class="secondary" id="exportBtn">Baixar cópia dos registros</button>
 <button type="button" class="secondary" id="syncBtn">Enviar pendentes agora</button>
 </div>
 <p class="hint">Mantenha o backup como cópia de segurança. O envio automático só fica ativo depois de configurar o endereço do serviço no código e publicar o Apps Script conforme o LEIA-ME.</p>
 </section>
 </main>
 <footer>A&N Transportes · Formulário responsivo · Armazenamento offline neste aparelho</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js" crossorigin="anonymous"></script>
 <script>
 const DB_NAME = 'an_transportes_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'reports';
 const MAX_PHOTOS = 5;
+const MAX_PDFS = 5;
+const MAX_PDF_SIZE = 10 * 1024 * 1024;  
 const MAX_IMAGE_SIDE = 1440;
 const IMAGE_QUALITY = 0.72;
 const $ = id => document.getElementById(id);
@@ -183,50 +194,123 @@ async function imageFileToBlob(file) {
 function renderPhotoPreview() {
   const preview = $('preview');
   preview.innerHTML = '';
+
+  let photoCount = 0;
+  let pdfCount = 0;
+
   selectedPhotos.forEach((photo, index) => {
     const item = document.createElement('div');
     item.style.cssText = 'display:flex;flex-direction:column;gap:5px;width:92px;';
-    const img = document.createElement('img');
-    img.alt = photo.name;
-    img.src = URL.createObjectURL(photo.blob);
-    img.onload = () => URL.revokeObjectURL(img.src);
-    img.style.cssText = 'width:88px;height:88px;object-fit:cover;border-radius:8px;border:1px solid var(--line);';
+
+    if (photo.type === 'application/pdf') {
+      pdfCount++;
+
+      const pdf = document.createElement('div');
+      pdf.textContent = '📄 PDF';
+      pdf.title = photo.name;
+      pdf.style.cssText = 'width:88px;height:88px;display:flex;align-items:center;justify-content:center;flex-direction:column;background:#f2f2f2;color:#333;border-radius:8px;border:1px solid var(--line);font-weight:bold;font-size:15px;overflow:hidden;text-align:center;';
+
+      const name = document.createElement('div');
+      name.textContent = photo.name;
+      name.title = photo.name;
+      name.style.cssText = 'font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:88px;';
+
+      item.append(pdf, name);
+    } else {
+      photoCount++;
+
+      const img = document.createElement('img');
+      img.alt = photo.name;
+      img.src = URL.createObjectURL(photo.blob);
+      img.onload = () => URL.revokeObjectURL(img.src);
+      img.style.cssText = 'width:88px;height:88px;object-fit:cover;border-radius:8px;border:1px solid var(--line);';
+
+      item.append(img);
+    }
+
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'danger';
     remove.textContent = 'Remover';
     remove.style.cssText = 'min-height:34px;padding:6px;font-size:12px;';
-    remove.setAttribute('aria-label', 'Remover foto ' + photo.name);
+    remove.setAttribute('aria-label', 'Remover anexo ' + photo.name);
+
     remove.addEventListener('click', () => {
       selectedPhotos.splice(index, 1);
       renderPhotoPreview();
     });
-    item.append(img, remove);
+
+    item.appendChild(remove);
     preview.appendChild(item);
   });
-  $('photoCount').textContent = selectedPhotos.length + '/' + MAX_PHOTOS + ' foto(s) selecionada(s)';
+
+  $('photoCount').textContent =
+    photoCount + '/' + MAX_PHOTOS + ' foto(s) e ' +
+    pdfCount + '/' + MAX_PDFS + ' PDF(s) selecionado(s)';
 }
+
 
 $('photos').addEventListener('change', async () => {
   const files = [...$('photos').files];
   $('photos').value = '';
-  const available = MAX_PHOTOS - selectedPhotos.length;
-  if (available <= 0) {
-    alert('O limite é de ' + MAX_PHOTOS + ' fotos por relatório. Remova uma foto para adicionar outra.');
-    return;
+
+  let photoCount = selectedPhotos.filter(
+    p => p.type !== 'application/pdf'
+  ).length;
+
+  let pdfCount = selectedPhotos.filter(
+    p => p.type === 'application/pdf'
+  ).length;
+
+  const errors = [];
+
+  for (const file of files) {
+    const isPdf =
+      file.type === 'application/pdf' ||
+      file.name.toLowerCase().endsWith('.pdf');
+
+    if (isPdf) {
+      if (pdfCount >= MAX_PDFS) {
+        errors.push('Limite de 5 PDFs atingido.');
+        continue;
+      }
+
+      if (file.size > MAX_PDF_SIZE) {
+        errors.push(file.name + ': PDF maior que 10 MB.');
+        continue;
+      }
+
+      selectedPhotos.push({
+        name: file.name,
+        type: 'application/pdf',
+        blob: file
+      });
+
+      pdfCount++;
+    } else if (file.type.startsWith('image/')) {
+      if (photoCount >= MAX_PHOTOS) {
+        errors.push('Limite de 5 fotos atingido.');
+        continue;
+      }
+
+      try {
+        selectedPhotos.push(await imageFileToBlob(file));
+        photoCount++;
+      } catch (err) {
+        errors.push(file.name + ': falha ao processar a foto.');
+      }
+    } else {
+      errors.push(file.name + ': formato não permitido.');
+    }
   }
-  const accepted = files.slice(0, available);
-  if (files.length > available) alert('Foram selecionadas somente mais ' + available + ' foto(s), para respeitar o limite de ' + MAX_PHOTOS + '.');
-  const label = $('photoCount');
-  label.textContent = 'Preparando fotos…';
-  try {
-    for (const file of accepted) selectedPhotos.push(await imageFileToBlob(file));
-    renderPhotoPreview();
-  } catch (err) {
-    renderPhotoPreview();
-    alert(err.message || 'Não foi possível processar as fotos. Tente imagens menores.');
+
+  renderPhotoPreview();
+
+  if (errors.length) {
+    alert(errors.join('\n'));
   }
 });
+
 
 function blobToDataURL(blob) {
   return new Promise((resolve, reject) => {
@@ -273,6 +357,218 @@ $('reportForm').addEventListener('submit', async e => {
   }
 });
 
+
+function safePdfText(value) {
+  return String(value == null ? '' : value)
+    .replace(/[—–]/g, '-')
+    .replace(/[•·]/g, '-')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'");
+}
+
+function wrapPdfText(text, font, size, maxWidth) {
+  const words = safePdfText(text).split(/\s+/);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const candidate = line ? line + ' ' + word : word;
+    if (font.widthOfTextAtSize(candidate, size) > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}
+
+function attachmentBlob(attachment) {
+  if (attachment.blob instanceof Blob) return Promise.resolve(attachment.blob);
+  if (attachment.data instanceof Blob) return Promise.resolve(attachment.data);
+  const value = attachment.data || attachment.blob;
+  if (typeof value === 'string' && value.startsWith('data:')) {
+    const parts = value.split(',');
+    const mime = (parts[0].match(/data:([^;]+)/) || [])[1] || attachment.type || 'application/octet-stream';
+    const binary = atob(parts[1] || '');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return Promise.resolve(new Blob([bytes], { type: mime }));
+  }
+  return Promise.reject(new Error('Um anexo não pôde ser lido.'));
+}
+
+async function imageBlobAsJpeg(blob) {
+  if (blob.type === 'image/jpeg' || blob.type === 'image/jpg') return blob;
+  const image = await createImageBitmap(blob);
+  const canvas = document.createElement('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(image, 0, 0);
+  image.close();
+  const result = await new Promise((resolve, reject) => canvas.toBlob(
+    b => b ? resolve(b) : reject(new Error('Não foi possível preparar uma foto para o PDF.')),
+    'image/jpeg', 0.88
+  ));
+  return result;
+}
+
+async function generateReportPDF(record) {
+  if (!window.PDFLib) {
+    throw new Error('A ferramenta de PDF ainda não foi carregada. Conecte-se à internet, abra o aplicativo novamente e tente depois.');
+  }
+
+  const { PDFDocument, StandardFonts, rgb } = PDFLib;
+  const pdf = await PDFDocument.create();
+  const regular = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const pageWidth = 595.28;
+  const pageHeight = 841.89;
+  const margin = 42;
+  const navy = rgb(20/255, 38/255, 61/255);
+  const blue = rgb(29/255, 78/255, 137/255);
+  const orange = rgb(232/255, 121/255, 37/255);
+  const ink = rgb(23/255, 35/255, 52/255);
+  const muted = rgb(102/255, 117/255, 138/255);
+  const line = rgb(219/255, 227/255, 237/255);
+  const white = rgb(1, 1, 1);
+
+  function addHeader(page, title) {
+    page.drawRectangle({ x: 0, y: pageHeight - 112, width: pageWidth, height: 112, color: navy });
+    page.drawRectangle({ x: 0, y: pageHeight - 116, width: pageWidth, height: 4, color: orange });
+    page.drawText('A&N TRANSPORTES', { x: margin, y: pageHeight - 42, size: 10, font: bold, color: rgb(0.78,0.85,0.93), characterSpacing: 1.2 });
+    page.drawText(safePdfText(title), { x: margin, y: pageHeight - 78, size: 20, font: bold, color: white });
+  }
+
+  function addFooter(page, pageNumber) {
+    page.drawLine({ start: { x: margin, y: 32 }, end: { x: pageWidth - margin, y: 32 }, thickness: 0.7, color: line });
+    page.drawText('A&N Transportes - Relatorio de frota', { x: margin, y: 18, size: 8, font: regular, color: muted });
+    page.drawText('Pagina ' + pageNumber, { x: pageWidth - margin - 48, y: 18, size: 8, font: regular, color: muted });
+  }
+
+  let page = pdf.addPage([pageWidth, pageHeight]);
+  addHeader(page, 'Relatorio de frota e viagens');
+  let y = pageHeight - 148;
+
+  page.drawText('IDENTIFICACAO DO REGISTRO', { x: margin, y, size: 9, font: bold, color: blue });
+  y -= 24;
+
+  const fields = [
+    ['Motorista', record.driver || '-'],
+    ['Veiculo', record.vehicle || '-'],
+    ['Odometro', (record.odometer == null ? '-' : Number(record.odometer).toLocaleString('pt-BR') + ' km')],
+    ['Data e hora', String(record.date || '').replace('T', ' ') || '-'],
+    ['Categoria', record.category || '-'],
+    ['Situacao de envio', record.status || 'Pendente de envio'],
+    ['Identificador', record.id || '-']
+  ];
+
+  const colGap = 18;
+  const colWidth = (pageWidth - margin * 2 - colGap) / 2;
+  for (let i = 0; i < fields.length; i += 2) {
+    const pair = fields.slice(i, i + 2);
+    for (let j = 0; j < pair.length; j++) {
+      const x = margin + j * (colWidth + colGap);
+      page.drawText(safePdfText(pair[j][0]).toUpperCase(), { x, y, size: 8, font: bold, color: muted });
+      page.drawText(safePdfText(pair[j][1]).slice(0, 90), { x, y: y - 16, size: 10, font: regular, color: ink });
+    }
+    y -= 48;
+  }
+
+  y -= 2;
+  page.drawLine({ start: { x: margin, y }, end: { x: pageWidth - margin, y }, thickness: 1, color: line });
+  y -= 24;
+  page.drawText('DESCRICAO / OBSERVACOES', { x: margin, y, size: 9, font: bold, color: blue });
+  y -= 20;
+
+  const descriptionLines = wrapPdfText(record.description || 'Sem descricao informada.', regular, 10, pageWidth - margin * 2);
+  for (const textLine of descriptionLines) {
+    if (y < 70) {
+      addFooter(page, pdf.getPageCount());
+      page = pdf.addPage([pageWidth, pageHeight]);
+      addHeader(page, 'Descricao do registro');
+      y = pageHeight - 145;
+    }
+    page.drawText(textLine, { x: margin, y, size: 10, font: regular, color: ink });
+    y -= 15;
+  }
+
+  const attachments = record.photos || [];
+  const photos = attachments.filter(a => (a.type || '').startsWith('image/'));
+  const pdfs = attachments.filter(a => a.type === 'application/pdf' || /\.pdf$/i.test(a.name || ''));
+
+  y -= 18;
+  if (y < 75) {
+    addFooter(page, pdf.getPageCount());
+    page = pdf.addPage([pageWidth, pageHeight]);
+    addHeader(page, 'Anexos do registro');
+    y = pageHeight - 145;
+  }
+  page.drawText('ANEXOS', { x: margin, y, size: 9, font: bold, color: blue });
+  y -= 18;
+  page.drawText(photos.length + ' foto(s)  |  ' + pdfs.length + ' comprovante(s) PDF', {
+    x: margin, y, size: 9, font: regular, color: muted
+  });
+  y -= 14;
+  addFooter(page, pdf.getPageCount());
+
+  // Fotos: uma imagem por pagina, preservando a proporcao.
+  for (let i = 0; i < photos.length; i++) {
+    const item = photos[i];
+    const blob = await attachmentBlob(item);
+    const jpeg = await imageBlobAsJpeg(blob);
+    const bytes = new Uint8Array(await jpeg.arrayBuffer());
+    const image = await pdf.embedJpg(bytes);
+    page = pdf.addPage([pageWidth, pageHeight]);
+    addHeader(page, 'Foto ' + (i + 1) + ' do registro');
+    page.drawText(safePdfText(item.name || ('Foto ' + (i + 1))).slice(0, 90), {
+      x: margin, y: pageHeight - 142, size: 9, font: regular, color: muted
+    });
+    const maxW = pageWidth - margin * 2;
+    const maxH = pageHeight - 190;
+    const scale = Math.min(maxW / image.width, maxH / image.height);
+    const w = image.width * scale;
+    const h = image.height * scale;
+    page.drawImage(image, { x: (pageWidth - w) / 2, y: 58 + (maxH - h) / 2, width: w, height: h });
+    addFooter(page, pdf.getPageCount());
+  }
+
+  // PDFs: cada pagina original e copiada sem converter para imagem.
+  for (let i = 0; i < pdfs.length; i++) {
+    const item = pdfs[i];
+    const blob = await attachmentBlob(item);
+    const sourcePdf = await PDFDocument.load(await blob.arrayBuffer());
+    const divider = pdf.addPage([pageWidth, pageHeight]);
+    addHeader(divider, 'Comprovante PDF ' + (i + 1));
+    divider.drawText(safePdfText(item.name || ('Comprovante ' + (i + 1))).slice(0, 100), {
+      x: margin, y: pageHeight - 155, size: 11, font: bold, color: ink
+    });
+    divider.drawText(sourcePdf.getPageCount() + ' pagina(s) original(is) anexada(s) a seguir.', {
+      x: margin, y: pageHeight - 180, size: 9, font: regular, color: muted
+    });
+    addFooter(divider, pdf.getPageCount());
+
+    const copiedPages = await pdf.copyPages(sourcePdf, sourcePdf.getPageIndices());
+    copiedPages.forEach(originalPage => pdf.addPage(originalPage));
+  }
+
+  const bytes = await pdf.save();
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const safeDriver = safePdfText(record.driver || 'motorista').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const safeDate = String(record.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  link.href = url;
+  link.download = 'an-transportes-' + safeDate + '-' + (safeDriver || 'registro') + '.pdf';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
 function renderSaved() {
   const list = $('savedList');
   $('pendingCount').textContent = '(' + reports.length + ')';
@@ -288,14 +584,31 @@ function renderSaved() {
     title.textContent = (r.category || 'Registro') + ' · ' + (r.vehicle || '');
     const info = document.createElement('div');
     info.className = 'small';
-    info.textContent = (r.driver || '') + ' · Odômetro ' + (r.odometer || 0) + ' km · ' + String(r.date || '').replace('T', ' ') + ' · ' + ((r.photos || []).length) + ' foto(s)';
+    info.textContent = (r.driver || '') + ' · Odômetro ' + (r.odometer || 0) + ' km · ' + String(r.date || '').replace('T', ' ') + ' · ' + ((r.photos || []).length) +  ' anexo(s)';
     const desc = document.createElement('p');
     desc.textContent = r.description || '';
     desc.style.margin = '8px 0';
     const status = document.createElement('div');
     status.className = 'small';
     status.textContent = r.status || 'Pendente de envio';
-    el.append(title, info, desc, status);
+    const pdfButton = document.createElement('button');
+    pdfButton.type = 'button';
+    pdfButton.className = 'secondary';
+    pdfButton.textContent = 'Baixar relatorio PDF';
+    pdfButton.style.cssText = 'margin-top:10px;width:100%;';
+    pdfButton.addEventListener('click', async () => {
+      pdfButton.disabled = true;
+      pdfButton.textContent = 'Gerando PDF...';
+      try {
+        await generateReportPDF(r);
+      } catch (err) {
+        alert('Nao foi possivel gerar o relatorio PDF: ' + (err.message || 'erro desconhecido'));
+      } finally {
+        pdfButton.disabled = false;
+        pdfButton.textContent = 'Baixar relatorio PDF';
+      }
+    });
+    el.append(title, info, desc, status, pdfButton);
     list.appendChild(el);
   });
 }
@@ -312,12 +625,17 @@ async function exportBackup() {
   }
   const payload = { exportedAt: new Date().toISOString(), company: 'A&N TRANSPORTES', reports: exportReports };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'an-transportes-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+ const url = URL.createObjectURL(blob);
+const a = document.createElement('a');
+
+a.href = url;
+a.download = 'an-transportes-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+
+document.body.appendChild(a);
+a.click();
+document.body.removeChild(a);
+
+setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 $('exportBtn').addEventListener('click', () => exportBackup().catch(err => alert('Não foi possível gerar o backup: ' + err.message)));
 
@@ -431,7 +749,9 @@ async function load() {
   }
 }
 
-$('photoCount').textContent = '0/' + MAX_PHOTOS + ' foto(s) selecionada(s)';
+$('photoCount').textContent =
+  '0/' + MAX_PHOTOS + ' foto(s) e 0/' +
+  MAX_PDFS + ' PDF(s) selecionado(s)';
 load();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('./sw.js').catch(err => console.warn('Service Worker não foi instalado:', err));
